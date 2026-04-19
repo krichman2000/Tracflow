@@ -1,0 +1,460 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================
+// AUTH & USERS
+// ============================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  passwordHash  String?
+  emailVerified DateTime?
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  accounts          Account[]
+  sessions          Session[]
+  workspaceMembers  WorkspaceMember[]
+  uploadedFiles     File[]
+  comments          Comment[]
+  approvals         Approval[]
+  splitApprovals    SplitApproval[]
+  activities        Activity[]
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ============================================
+// WORKSPACES & MEMBERS
+// ============================================
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  CONTRIBUTOR
+  VIEWER
+}
+
+model Workspace {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  members     WorkspaceMember[]
+  projects    Project[]
+  invitations WorkspaceInvitation[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  id          String        @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole @default(CONTRIBUTOR)
+  joinedAt    DateTime      @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@map("workspace_members")
+}
+
+model WorkspaceInvitation {
+  id          String        @id @default(cuid())
+  workspaceId String
+  email       String
+  role        WorkspaceRole @default(CONTRIBUTOR)
+  token       String        @unique @default(cuid())
+  expiresAt   DateTime
+  createdAt   DateTime      @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, email])
+  @@map("workspace_invitations")
+}
+
+// ============================================
+// PROJECTS & TRACKS
+// ============================================
+
+enum ProjectStatus {
+  IDEA
+  IN_PROGRESS
+  REVIEW
+  APPROVED
+  RELEASE_PREP
+  RELEASED
+}
+
+model Project {
+  id          String        @id @default(cuid())
+  workspaceId String
+  title       String
+  artistName  String?
+  status      ProjectStatus @default(IDEA)
+  notes       String?       @db.Text
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  workspace  Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  tracks     Track[]
+  comments   Comment[]
+  activities Activity[]
+
+  @@index([workspaceId])
+  @@map("projects")
+}
+
+enum TrackStatus {
+  IDEA
+  IN_PROGRESS
+  REVIEW
+  APPROVED
+  RELEASE_PREP
+  RELEASED
+}
+
+model Track {
+  id            String      @id @default(cuid())
+  projectId     String
+  workingTitle  String
+  bpm           Int?
+  musicalKey    String?
+  tags          String[]
+  mood          String?
+  status        TrackStatus @default(IDEA)
+  releaseStatus String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  files           File[]
+  collaborators   Collaborator[]
+  masterSplits    MasterSplit[]
+  compositionSplits CompositionSplit[]
+  comments        Comment[]
+  approvals       Approval[]
+  releaseMetadata ReleaseMetadata?
+  activities      Activity[]
+
+  @@index([projectId])
+  @@map("tracks")
+}
+
+// ============================================
+// FILES & VERSIONING
+// ============================================
+
+enum FileCategory {
+  AUDIO
+  LYRICS
+  ARTWORK
+  DOCUMENT
+}
+
+model File {
+  id            String       @id @default(cuid())
+  trackId       String
+  uploadedById  String
+  fileName      String
+  category      FileCategory
+  version       Int          @default(1)
+  isCurrent     Boolean      @default(true)
+  fileSize      Int
+  mimeType      String
+  storageKey    String
+  notes         String?      @db.Text
+  uploadedAt    DateTime     @default(now())
+
+  track      Track     @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  uploadedBy User      @relation(fields: [uploadedById], references: [id])
+  comments   Comment[]
+
+  @@index([trackId])
+  @@index([trackId, category])
+  @@map("files")
+}
+
+// ============================================
+// COLLABORATORS
+// ============================================
+
+enum CollaboratorRole {
+  ARTIST
+  PRODUCER
+  SONGWRITER
+  ENGINEER
+  FEATURED_ARTIST
+  MANAGER
+  OTHER
+}
+
+model Collaborator {
+  id               String           @id @default(cuid())
+  trackId          String
+  name             String
+  email            String?
+  role             CollaboratorRole
+  contributionType String?
+  notes            String?          @db.Text
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  track             Track              @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  masterSplits      MasterSplit[]
+  compositionSplits CompositionSplit[]
+
+  @@index([trackId])
+  @@map("collaborators")
+}
+
+// ============================================
+// SPLIT SHEETS
+// ============================================
+
+enum SplitApprovalStatus {
+  PENDING
+  APPROVED
+}
+
+model MasterSplit {
+  id             String              @id @default(cuid())
+  trackId        String
+  collaboratorId String
+  percentage     Decimal             @db.Decimal(5, 2)
+  approvalStatus SplitApprovalStatus @default(PENDING)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  track        Track          @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  collaborator Collaborator   @relation(fields: [collaboratorId], references: [id], onDelete: Cascade)
+  approvals    SplitApproval[]
+  auditLogs    SplitAuditLog[]
+
+  @@index([trackId])
+  @@map("master_splits")
+}
+
+model CompositionSplit {
+  id             String              @id @default(cuid())
+  trackId        String
+  collaboratorId String
+  percentage     Decimal             @db.Decimal(5, 2)
+  approvalStatus SplitApprovalStatus @default(PENDING)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  track        Track          @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  collaborator Collaborator   @relation(fields: [collaboratorId], references: [id], onDelete: Cascade)
+  approvals    SplitApproval[]
+  auditLogs    SplitAuditLog[]
+
+  @@index([trackId])
+  @@map("composition_splits")
+}
+
+model SplitApproval {
+  id                 String   @id @default(cuid())
+  userId             String
+  masterSplitId      String?
+  compositionSplitId String?
+  approvedAt         DateTime @default(now())
+
+  user             User              @relation(fields: [userId], references: [id])
+  masterSplit      MasterSplit?      @relation(fields: [masterSplitId], references: [id], onDelete: Cascade)
+  compositionSplit CompositionSplit? @relation(fields: [compositionSplitId], references: [id], onDelete: Cascade)
+
+  @@map("split_approvals")
+}
+
+model SplitAuditLog {
+  id                 String   @id @default(cuid())
+  masterSplitId      String?
+  compositionSplitId String?
+  action             String
+  oldValue           Json?
+  newValue           Json?
+  changedBy          String
+  changedAt          DateTime @default(now())
+
+  masterSplit      MasterSplit?      @relation(fields: [masterSplitId], references: [id], onDelete: Cascade)
+  compositionSplit CompositionSplit? @relation(fields: [compositionSplitId], references: [id], onDelete: Cascade)
+
+  @@map("split_audit_logs")
+}
+
+// ============================================
+// COMMENTS & APPROVALS
+// ============================================
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  CHANGES_REQUESTED
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  content   String   @db.Text
+  authorId  String
+  projectId String?
+  trackId   String?
+  fileId    String?
+  mentions  String[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  author  User     @relation(fields: [authorId], references: [id])
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  track   Track?   @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  file    File?    @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([trackId])
+  @@index([fileId])
+  @@map("comments")
+}
+
+model Approval {
+  id        String         @id @default(cuid())
+  trackId   String
+  userId    String
+  status    ApprovalStatus @default(PENDING)
+  notes     String?        @db.Text
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  track Track @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id])
+
+  @@unique([trackId, userId])
+  @@map("approvals")
+}
+
+// ============================================
+// RELEASE METADATA
+// ============================================
+
+model ReleaseMetadata {
+  id               String    @id @default(cuid())
+  trackId          String    @unique
+  primaryArtist    String?
+  featuredArtists  String[]
+  songwriterCredits String?  @db.Text
+  producerCredits  String?   @db.Text
+  isExplicit       Boolean   @default(false)
+  genre            String?
+  language         String?
+  releaseDate      DateTime?
+  coverArtFileId   String?
+  isrc             String?
+  upc              String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  // Release readiness checklist
+  hasArtwork       Boolean @default(false)
+  hasMaster        Boolean @default(false)
+  splitsFinalized  Boolean @default(false)
+  creditsCompleted Boolean @default(false)
+  hasLyrics        Boolean @default(false)
+
+  track Track @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@map("release_metadata")
+}
+
+// ============================================
+// ACTIVITY FEED
+// ============================================
+
+enum ActivityType {
+  PROJECT_CREATED
+  PROJECT_UPDATED
+  TRACK_CREATED
+  TRACK_UPDATED
+  TRACK_STATUS_CHANGED
+  FILE_UPLOADED
+  COLLABORATOR_ADDED
+  SPLIT_UPDATED
+  COMMENT_ADDED
+  APPROVAL_SUBMITTED
+  RELEASE_METADATA_UPDATED
+}
+
+model Activity {
+  id        String       @id @default(cuid())
+  type      ActivityType
+  userId    String
+  projectId String?
+  trackId   String?
+  metadata  Json?
+  createdAt DateTime     @default(now())
+
+  user    User     @relation(fields: [userId], references: [id])
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  track   Track?   @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([trackId])
+  @@index([createdAt])
+  @@map("activities")
+}

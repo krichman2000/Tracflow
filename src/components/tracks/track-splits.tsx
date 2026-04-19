@@ -36,7 +36,7 @@ interface Collaborator {
 interface Split {
   id: string;
   collaboratorId: string;
-  percentage: number;
+  percentage: number | { toNumber(): number } | any;
   approvalStatus: string;
   collaborator: Collaborator;
 }

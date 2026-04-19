@@ -83,7 +83,7 @@ export async function PUT(
           data: {
             masterSplitId: null, // We can't link to the new split ID easily here
             action: existingSplit ? 'UPDATED' : 'CREATED',
-            oldValue: existingSplit ? { percentage: Number(existingSplit.percentage) } : null,
+            oldValue: existingSplit ? { percentage: Number(existingSplit.percentage) } : undefined,
             newValue: { percentage: split.percentage },
             changedBy: session.user.id,
           },
